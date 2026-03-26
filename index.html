@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pasto Norte - Gestão Iranduba</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    
+    <style>
+        :root { --primary: #2e7d32; --secondary: #fbc02d; --danger: #d32f2f; --light: #f4f7f6; --dark: #333; --white: #ffffff; }
+        body { font-family: 'Segoe UI', sans-serif; background-color: var(--light); margin: 0; padding-bottom: 90px; color: var(--dark); }
+        header { background-color: var(--primary); color: var(--white); padding: 1.5rem; text-align: center; }
+        .status-bar { background: #e0e0e0; font-size: 0.85rem; padding: 8px 15px; display: flex; justify-content: space-between; font-weight: bold; }
+        .container { padding: 15px; max-width: 600px; margin: auto; }
+        .card { background: var(--white); border-radius: 15px; padding: 20px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        h2 { color: var(--primary); font-size: 1.2rem; margin-top: 0; }
+        .btn-main { background: var(--primary); color: var(--white); border: none; padding: 15px; border-radius: 10px; width: 100%; font-size: 1rem; font-weight: bold; cursor: pointer; }
+        select { width: 100%; padding: 12px; margin: 10px 0; border: 2px solid #ddd; border-radius: 8px; font-size: 1rem; }
+        #resultadoManejo { margin-top: 15px; background: #e8f5e9; padding: 15px; border-left: 5px solid var(--primary); border-radius: 8px; }
+        
+        /* Área da Câmera IA */
+        #cameraArea { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 2000; background: #000; }
+        #webcam-container { width: 100%; height: 70vh; display: flex; justify-content: center; overflow: hidden; }
+        #webcam-container canvas { width: 100%; height: 100%; object-fit: cover; }
+        .camera-ui { position: absolute; bottom: 0; width: 100%; background: var(--white); padding: 30px 20px; border-radius: 30px 30px 0 0; text-align: center; box-sizing: border-box; }
+        
+        .bottom-nav { position: fixed; bottom: 0; width: 100%; background: var(--white); display: flex; justify-content: space-around; padding: 15px 0; border-top: 1px solid #ddd; }
+        .nav-item { background: none; border: none; color: var(--primary); font-weight: bold; cursor: pointer; text-align: center; }
+    </style>
+</head>
+<body>
+
+<header><h1>PASTO NORTE</h1></header>
+
+<div class="status-bar">
+    <span>📍 Iranduba - AM</span>
+    <span id="connection-status">🟢 Online</span>
+</div>
+
+<div class="container">
+    <div class="card" style="border: 2px solid var(--primary);">
+        <h2>📸 Identificar Espécie (IA Real)</h2>
+        <p style="font-size: 0.9rem; color: #555;">Aponte para a folhagem para reconhecimento automático.</p>
+        <button class="btn-main" onclick="initIA()">ABRIR CÂMERA IA</button>
+    </div>
+
+    <div class="card">
+        <h2>📏 Calculadora de Manejo</h2>
+        <label>Espécie Selecionada:</label>
+        <select id="capimSelect" onchange="calcularManejo()">
+            <option value="">-- Aguardando IA ou Seleção --</option>
+            <option value="mombaca">Mombaça</option>
+            <option value="marandu">Marandu (Braquiarão)</option>
+            <option value="quicuio">Quicuio-da-Amazônia</option>
+        </select>
+
+        <div id="resultadoManejo" style="display:none;">
+            <p><strong>🌱 Altura de Entrada:</strong> <span id="vEntrada">--</span> cm</p>
+            <p><strong>🐄 Altura de Saída:</strong> <span id="vSaida">--</span> cm</p>
+            <p><strong>⏳ Descanso Sugerido:</strong> <span id="vDescanso">--</span> dias</p>
+            <p id="infoRegiao" style="color: #2e7d32; font-size: 0.9rem; font-style: italic;"></p>
+        </div>
+    </div>
+</div>
+
+<div id="cameraArea">
+    <div id="webcam-container"></div>
+    <div class="camera-ui">
+        <h3 id="statusIA">Escaneando Pasto...</h3>
+        <p id="label-container">Iniciando sensores...</p>
+        <button class="btn-main" onclick="fecharCamera()" style="background-color: var(--danger);">CANCELAR</button>
+    </div>
+</div>
+
+<script>
+    // 1. CONFIGURAÇÃO DA IA (COLE SEU LINK AQUI)
+    const URL_MODELO = "https://teachablemachine.withgoogle.com/models/rXFA7QGH_/"; 
+
+    let model, webcam, maxPredictions;
+
+    async function initIA() {
+        if (URL_MODELO.includes("SEU_LINK_GERADO")) {
+            alert("Atenção: Você precisa colar o link que o Teachable Machine gerou para você na variável URL_MODELO.");
+            return;
+        }
+
+        document.getElementById('cameraArea').style.display = 'block';
+        document.getElementById('statusIA').innerText = "Carregando Cérebro da IA...";
+
+        const modelURL = URL_MODELO + "model.json";
+        const metadataURL = URL_MODELO + "metadata.json";
+
+        try {
+            model = await tmImage.load(modelURL, metadataURL);
+            maxPredictions = model.getTotalClasses();
+
+            const flip = false; // Desliga o espelhamento (melhor para câmera traseira)
+            webcam = new tmImage.Webcam(window.innerWidth, window.innerHeight, flip);
+            
+            await webcam.setup({ facingMode: "environment" }); // Usa a câmera de trás
+            await webcam.play();
+            
+            document.getElementById("webcam-container").appendChild(webcam.canvas);
+            document.getElementById('statusIA').innerText = "IA ATIVA: Aponte para o capim";
+            window.requestAnimationFrame(loop);
+        } catch (e) {
+            alert("Erro ao iniciar câmera: " + e);
+            fecharCamera();
+        }
+    }
+
+    async function loop() {
+        if (webcam) {
+            webcam.update();
+            await predict();
+            window.requestAnimationFrame(loop);
+        }
+    }
+
+    async function predict() {
+        const prediction = await model.predict(webcam.canvas);
+        
+        let maiorProb = 0;
+        let classeVencedora = "";
+
+        for (let i = 0; i < maxPredictions; i++) {
+            const prob = prediction[i].probability;
+            if (prob > maiorProb) {
+                maiorProb = prob;
+                classeVencedora = prediction[i].className;
+            }
+        }
+
+        // Mostra a porcentagem na tela para o usuário ver a IA "pensando"
+        document.getElementById("label-container").innerHTML = 
+            `Detectado: ${classeVencedora} (${(maiorProb * 100).toFixed(0)}%)`;
+
+        // Se a IA tiver certeza (mais de 90%), ela seleciona e fecha
+        if (maiorProb > 0.92) {
+            selecionarCapim(classeVencedora);
+        }
+    }
+
+    function selecionarCapim(nome) {
+        const select = document.getElementById('capimSelect');
+        const nomeLimpo = nome.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+        if (nomeLimpo.includes("mombaca")) select.value = "mombaca";
+        else if (nomeLimpo.includes("marandu") || nomeLimpo.includes("braquiarao")) select.value = "marandu";
+        else if (nomeLimpo.includes("quicuio")) select.value = "quicuio";
+
+        document.getElementById('statusIA').innerText = "✅ SUCESSO!";
+        
+        setTimeout(() => {
+            fecharCamera();
+            calcularManejo();
+        }, 1500);
+    }
+
+    function fecharCamera() {
+        if (webcam) { webcam.stop(); }
+        document.getElementById('cameraArea').style.display = 'none';
+        document.getElementById("webcam-container").innerHTML = "";
+    }
+
+    function calcularManejo() {
+        const capim = document.getElementById('capimSelect').value;
+        const resDiv = document.getElementById('resultadoManejo');
+        const parametros = {
+            mombaca: { entrada: 90, saida: 40, descanso: 28, obs: "Alta fertilidade." },
+            marandu: { entrada: 30, saida: 15, descanso: 35, obs: "Cuidado com encharcamento." },
+            quicuio: { entrada: 25, saida: 15, descanso: 25, obs: "Ideal para várzeas de Iranduba." }
+        };
+
+        if(capim && parametros[capim]) {
+            resDiv.style.display = 'block';
+            document.getElementById('vEntrada').innerText = parametros[capim].entrada;
+            document.getElementById('vSaida').innerText = parametros[capim].saida;
+            document.getElementById('vDescanso').innerText = parametros[capim].descanso;
+            document.getElementById('infoRegiao').innerText = "Dica: " + parametros[capim].obs;
+        }
+    }
+</script>
+</body>
+</html>
